@@ -138,7 +138,10 @@ jobs:
             docker pull "$NEW_IMAGE"
 
             echo "Validating Nginx configuration..."
-            docker run --rm --entrypoint nginx "$NEW_IMAGE" -t
+            docker run --rm \
+            --network "$NETWORK" \
+            --entrypoint nginx \
+            "$NEW_IMAGE" -t
 
             OLD_RUNNING="false"
 
