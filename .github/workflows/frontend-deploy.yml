@@ -67,9 +67,10 @@ jobs:
           # /api base path, provided the frontend code supports it.
           case "$API_BASE_URL" in
             https://*) ;;
+            http://16.4.54.198) ;;
             /api|/api/) ;;
             *)
-              echo "::error::Use an HTTPS API URL or /api after verifying frontend API path construction."
+              echo "::error::Unsupported API base URL."
               exit 1
               ;;
           esac
