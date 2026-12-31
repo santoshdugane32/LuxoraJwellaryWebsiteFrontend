@@ -1,0 +1,15 @@
+
+services:
+  frontend:
+    build: .
+    container_name: luxora-frontend
+    ports:
+      - "80:80"
+    restart: unless-stopped
+    networks:
+      - shared-network
+
+networks:
+  shared-network:
+    external: true
+    name: jewellery-shared-network

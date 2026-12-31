@@ -1,0 +1,22 @@
+.jewel-card-image{position:relative;display:block;width:100%;height:220px;overflow:hidden;background:#f4eee5;border:0;padding:0;cursor:zoom-in}
+.jewel-card-image img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity .25s,transform .4s}
+.jewel-card-image .jewel-hover-image{opacity:0}
+@media(hover:hover){.jewel-card-image:hover .jewel-hover-image{opacity:1}.jewel-card-image:hover img{transform:scale(1.03)}}
+.jewel-image-count{position:absolute;right:10px;bottom:10px;border-radius:20px;padding:4px 10px;background:#fffdf5e8;color:#513b25;font-size:11px}
+.jewel-gallery{border:0;padding:0;border-radius:20px;width:min(760px,94vw);max-height:92vh;background:#fffaf3;color:#332416;box-shadow:0 24px 80px #0005;overflow:auto}
+.jewel-gallery::backdrop{background:#1c130eb8}
+.jewel-gallery-content{padding:20px}
+.jewel-gallery header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.jewel-gallery header small{letter-spacing:.18em;color:#86623a;font-size:10px}
+.jewel-gallery h2{font-family:Georgia,serif;font-size:clamp(20px,4vw,30px);margin:3px 0;color:#332416}
+.jewel-gallery button{cursor:pointer}
+.jewel-gallery header button,.jewel-gallery-stage button{display:grid;place-items:center;border:1px solid #dfd0bc;border-radius:50%;width:38px;height:38px;background:#fffaf3;color:#513b25}
+.jewel-gallery-stage{position:relative;overflow:hidden;display:grid;place-items:center;background:#f1e7d9;border-radius:12px;height:clamp(220px,55vh,480px);touch-action:pan-y}
+.jewel-gallery-stage img{width:100%;height:100%;object-fit:contain;transition:transform .2s}
+.jewel-gallery-stage img.is-zoomed{transform:scale(1.8)}
+.jewel-gallery-stage .jewel-prev,.jewel-gallery-stage .jewel-next,.jewel-gallery-stage .jewel-zoom{position:absolute}
+.jewel-prev{left:10px;top:48%}.jewel-next{right:10px;top:48%}.jewel-zoom{right:10px;bottom:10px}
+.jewel-thumbnails{display:flex;gap:9px;overflow-x:auto;padding:14px 0 2px}
+.jewel-thumbnails button{flex:0 0 68px;height:60px;border:2px solid transparent;border-radius:9px;overflow:hidden;background:#f1e7d9;padding:2px}
+.jewel-thumbnails button[aria-pressed=true]{border-color:#a47730}
+.jewel-thumbnails img{width:100%;height:100%;object-fit:cover;border-radius:5px}
