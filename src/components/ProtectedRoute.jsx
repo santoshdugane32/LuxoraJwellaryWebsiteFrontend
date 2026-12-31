@@ -1,11 +1,17 @@
-
 import { Navigate } from "react-router-dom";
+import { getAuthToken } from "../utils/api";
+import { evaluateProtectedRoute } from "../utils/residualContracts";
 
-export default function ProtectedRoute({ children }) {
-  const token = localStorage.getItem("user");
+export default function ProtectedRoute({ children, role, actualRole }) {
+  const token = getAuthToken();
+  const result = evaluateProtectedRoute({
+    token,
+    requiredRole: role,
+    actualRole,
+  });
 
-  if (!token) {
-    return <Navigate to="/login" replace />;
+  if (!result.allowed) {
+    return <Navigate to={result.redirectTo} replace />;
   }
 
   return children;

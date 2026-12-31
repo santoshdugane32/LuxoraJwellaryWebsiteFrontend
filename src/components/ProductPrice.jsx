@@ -1,94 +1,70 @@
-
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { apiUrl } from "../utils/api";
+import { extractProductPrice } from "../utils/residualContracts";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "";
-
-export default function ProductPrice() {
-  const [price, setPrice] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+export default function ProductPrice({ productId = 1 }) {
+  const [priceState, setPriceState] = useState({
+    productId: null,
+    status: "loading",
+    price: null,
+  });
 
   useEffect(() => {
     let cancelled = false;
 
-    const fetchPrice = async () => {
-      try {
-        setLoading(true);
-        setError("");
-
-        const res = await axios.get(
-          `${API_BASE_URL}/api/product-price/1`
-        );
-
-        // Supports a numeric response or an object containing the price.
-        const rawPrice =
-          typeof res.data === "object" && res.data !== null
-            ? res.data.price ??
-              res.data.totalPrice ??
-              res.data.amount
-            : res.data;
-
-        const numericPrice = Number(rawPrice);
-
-        if (!Number.isFinite(numericPrice) || numericPrice < 0) {
-          throw new Error("Invalid price received from the server.");
+    axios
+      .get(apiUrl(`/api/product-price/${productId}`))
+      .then((res) => {
+        if (cancelled) {
+          return;
         }
-
+        const parsedPrice = extractProductPrice(res.data);
+        if (parsedPrice === null) {
+          setPriceState({ productId, status: "error", price: null });
+          return;
+        }
+        setPriceState({ productId, status: "loaded", price: parsedPrice });
+      })
+      .catch(() => {
         if (!cancelled) {
-          setPrice(numericPrice);
+          setPriceState({ productId, status: "error", price: null });
         }
-      } catch (err) {
-        console.error("Failed to fetch product price:", err);
-
-        if (!cancelled) {
-          setError("Unable to load product price. Please try again.");
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-
-    fetchPrice();
+      });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [productId]);
+
+  const effectiveStatus =
+    priceState.productId === productId ? priceState.status : "loading";
 
   return (
-    <div className="rounded-xl border border-yellow-500/30 bg-black p-5 text-white shadow-lg">
-      <h2 className="mb-3 text-lg font-semibold text-gray-300">
+    <div className="p-5 bg-black text-white rounded-xl border border-yellow-500/30 shadow-lg">
+
+      <h2 className="text-lg font-semibold text-gray-300">
         Product Price
       </h2>
 
-      {loading ? (
-        <div className="animate-pulse text-gray-400">
-          Calculating price...
-        </div>
-      ) : error ? (
-        <div className="space-y-3">
-          <p className="text-sm text-red-400">{error}</p>
-
-          <button
-            onClick={() => window.location.reload()}
-            className="rounded-lg border border-yellow-500/50 px-4 py-2 text-sm text-yellow-400 transition hover:bg-yellow-500/10"
-          >
-            Retry
-          </button>
-        </div>
-      ) : (
-        <h1 className="text-3xl font-bold text-yellow-400">
-          {price.toLocaleString("en-IN", {
-            style: "currency",
-            currency: "INR",
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          })}
+      {effectiveStatus === "loaded" && (
+        <h1 className="text-yellow-400 text-3xl font-bold">
+          ₹{priceState.price.toFixed(2)}
         </h1>
       )}
+
+      {effectiveStatus === "loading" && (
+        <div className="text-gray-400 animate-pulse">
+          Calculating price...
+        </div>
+      )}
+
+      {effectiveStatus === "error" && (
+        <div role="alert" className="text-red-400 text-sm">
+          Price currently unavailable.
+        </div>
+      )}
+
     </div>
   );
 }

@@ -1,271 +1,110 @@
-
 import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import axios from "axios";
-import { Package, RefreshCw, ShoppingBag } from "lucide-react";
-import OrderTimeline from "../components/OrderTimeline";
+import { Check, ClipboardList, Package, Truck, MapPin } from "lucide-react";
+import Navbar from "../components/Navbar";
+import ProductReviews from "../components/ProductReviews";
+import { apiUrl, getAuthHeaders, getAuthToken } from "../utils/api";
+import { getOrderStatusLabel } from "../utils/residualContracts";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
+const STEPS = [
+  { label: "Placed", field: "orderDate", icon: ClipboardList },
+  { label: "Confirmed", field: "confirmedAt", icon: Check },
+  { label: "Shipped", field: "shippedAt", icon: Truck },
+  { label: "Delivered", field: "deliveredAt", icon: MapPin },
+];
+const HISTORY = [
+  ["Order placed", "orderDate"], ["Confirmed", "confirmedAt"], ["Quality checked", "qualityCheckedAt"],
+  ["Packed", "packedAt"], ["Shipped", "shippedAt"], ["Out for delivery", "outForDeliveryAt"],
+  ["Delivered", "deliveredAt"], ["Cancelled", "cancelledAt"], ["Return requested", "returnRequestedAt"],
+  ["Returned", "returnedAt"], ["Refunded", "refundedAt"],
+];
+const STAGE = { PENDING: 0, CONFIRMED: 1, QUALITY_CHECK: 1, PACKED: 1, SHIPPED: 2, OUT_FOR_DELIVERY: 2, DELIVERED: 3 };
+const date = (value) => value ? new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "";
+
+function TrackingCard({ order, onReview }) {
+  const stage = STAGE[order.status];
+  const terminal = stage === undefined;
+  return <article className="tracking-card">
+    <div className="tracking-card-header">
+      <div><p className="store-eyebrow">Order details</p><h2>Order #{order.id}</h2><p className="tracking-muted">{date(order.orderDate)}</p></div>
+      <span className={`tracking-status ${terminal ? "terminal" : ""}`}>{getOrderStatusLabel(order.status)}</span>
+    </div>
+    {!terminal && <ol className="order-progress" aria-label="Delivery progress">
+      {STEPS.map(({ label, field, icon: Icon }, index) => <li key={field}
+        className={`order-progress-step ${index <= stage ? "done" : ""} ${index === stage ? "current" : ""}`} aria-current={index === stage ? "step" : undefined}>
+        <span className="order-progress-dot"><Icon size={17} /></span>
+        <span>{label}</span>
+      </li>)}
+    </ol>}
+    {order.shippingCarrier && order.trackingNumber && <div className="tracking-carrier"><Truck size={20} />
+      <div><strong>{order.shippingCarrier}</strong><p className="tracking-muted">Tracking number · {order.trackingNumber}</p></div></div>}
+    <details className="tracking-history"><summary>View tracking history</summary>
+      <ol>{HISTORY.filter(([, field]) => order[field]).map(([label, field]) => <li key={field}><span>{label}</span><time>{date(order[field])}</time></li>)}</ol>
+    </details>
+    <div className="tracking-items">
+      <div className="tracking-items-title"><Package size={18} /> Items in this order</div>
+      {(order.items || []).map((item) => <div key={item.id ?? item.productId} className="tracking-item">
+        <div><strong>{item.productName || `Product #${item.productId}`}</strong><p className="tracking-muted">Quantity {item.quantity}</p></div>
+        {order.status === "DELIVERED" && item.productId && <button type="button" onClick={() => onReview({ id: item.productId, name: item.productName })} className="store-text-link">Write review</button>}
+      </div>)}
+      <div className="tracking-total"><span>Order total</span><strong>{order.totalAmount != null ? `₹${Number(order.totalAmount).toLocaleString("en-IN")}` : "—"}</strong></div>
+    </div>
+  </article>;
+}
 
 export default function Orders() {
   const [orders, setOrders] = useState([]);
+  const [page, setPage] = useState(0);
+  const [pages, setPages] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-
+  const [notice, setNotice] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [reviewProduct, setReviewProduct] = useState(null);
+  const navigate = useNavigate();
+  const location = useLocation();
   useEffect(() => {
-    let isMounted = true;
-
-    const fetchOrders = async () => {
+    const token = getAuthToken();
+    if (!token) { navigate("/login"); return; }
+    let cancelled = false, inFlight = false, loaded = false;
+    const refresh = async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
-        setLoading(true);
-        setError("");
-
-        const storedUser = localStorage.getItem("user");
-        const user = storedUser ? JSON.parse(storedUser) : null;
-        const token = user?.token;
-
-        if (!token) {
-          if (isMounted) {
-            setError("Please log in to view your orders.");
-          }
-          return;
-        }
-
-        const response = await axios.get(
-          `${API_BASE_URL}/api/orders/my-orders`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          }
-        );
-
-        if (!isMounted) return;
-
-        const result = response.data;
-        const orderList = Array.isArray(result)
-          ? result
-          : Array.isArray(result?.content)
-          ? result.content
-          : [];
-
-        setOrders(orderList);
+        const { data } = await axios.get(apiUrl("/api/orders/user"), { headers: getAuthHeaders(token), params: { page, size: 20 } });
+        if (cancelled) return;
+        loaded = true;
+        setOrders(Array.isArray(data?.content) ? data.content : []);
+        setPages(data?.totalPages || 0); setError(""); setNotice("Tracking is up to date");
       } catch (err) {
-        console.error("Failed to fetch orders:", err);
-
-        if (isMounted) {
-          setError(
-            err.response?.status === 401 ||
-              err.response?.status === 403
-              ? "Your session may have expired. Please log in again."
-              : "Unable to load your orders. Please try again."
-          );
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
+        if (cancelled) return;
+        if (err.response?.status === 401) { navigate("/login"); return; }
+        if (!loaded) setError("Unable to load your orders. Please try again.");
+        setNotice("Refresh delayed. Retrying automatically.");
+      } finally { inFlight = false; if (!cancelled) setLoading(false); }
     };
-
-    fetchOrders();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  const formatDate = (date) => {
-    if (!date) return "Not available";
-
-    const parsedDate = new Date(date);
-
-    if (Number.isNaN(parsedDate.getTime())) {
-      return "Not available";
-    }
-
-    return parsedDate.toLocaleString("en-IN", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    });
-  };
-
-  const formatPrice = (amount) => {
-    const value = Number(amount);
-
-    if (!Number.isFinite(value)) return "0.00";
-
-    return value.toLocaleString("en-IN", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-  };
-
-  const formatStatus = (status) =>
-    typeof status === "string" && status.trim()
-      ? status.trim().replaceAll("_", " ").toUpperCase()
-      : "UNKNOWN";
-
-  const handleRetry = () => {
-    // Re-run the component's data-loading effect by reloading the page.
-    window.location.reload();
-  };
-
-  return (
-    <div className="min-h-screen bg-black text-white">
-      {/* Header */}
-      <section className="border-b border-amber-400/10 bg-gradient-to-b from-amber-400/5 to-transparent px-5 py-12 md:px-10 md:py-16">
-        <div className="mx-auto max-w-7xl">
-          <p className="text-xs uppercase tracking-[0.35em] text-amber-400">
-            LUXORA • YOUR COLLECTION
-          </p>
-
-          <h1 className="mt-4 text-3xl font-semibold tracking-tight md:text-5xl">
-            My Orders
-          </h1>
-
-          <p className="mt-3 max-w-xl text-sm leading-6 text-gray-400 md:text-base">
-            Track your purchases and follow every stage of your
-            jewelry delivery.
-          </p>
-        </div>
-      </section>
-
-      <main className="mx-auto max-w-7xl px-5 py-8 md:px-10 md:py-12">
-        {/* Loading */}
-        {loading && (
-          <div className="flex flex-col items-center justify-center py-20">
-            <div className="h-10 w-10 animate-spin rounded-full border-2 border-gray-700 border-t-amber-400" />
-
-            <p className="mt-5 text-sm text-gray-400">
-              Loading your orders...
-            </p>
-          </div>
-        )}
-
-        {/* Error */}
-        {!loading && error && (
-          <div className="rounded-2xl border border-red-500/20 bg-red-500/5 p-8 text-center">
-            <p className="text-red-400">{error}</p>
-
-            <button
-              onClick={handleRetry}
-              className="mt-5 inline-flex items-center gap-2 rounded-full border border-amber-400/30 px-5 py-2.5 text-sm text-amber-300 transition hover:bg-amber-400/10"
-            >
-              <RefreshCw size={16} />
-              Try Again
-            </button>
-          </div>
-        )}
-
-        {/* Empty orders */}
-        {!loading && !error && orders.length === 0 && (
-          <div className="rounded-2xl border border-amber-400/15 bg-neutral-950 px-6 py-16 text-center">
-            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-amber-400/20 bg-amber-400/5">
-              <ShoppingBag className="text-amber-400" size={28} />
-            </div>
-
-            <h2 className="mt-6 text-xl font-semibold">
-              No orders yet
-            </h2>
-
-            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-gray-400">
-              Your next favorite piece is waiting for you.
-              Explore the collection to get started.
-            </p>
-
-            <a
-              href="/products"
-              className="mt-6 inline-flex rounded-full bg-amber-400 px-6 py-3 text-sm font-semibold text-black transition hover:bg-amber-300"
-            >
-              Explore Collection
-            </a>
-          </div>
-        )}
-
-        {/* Orders list */}
-        {!loading && !error && orders.length > 0 && (
-          <div className="space-y-7">
-            <div className="flex items-center justify-between">
-              <p className="text-sm text-gray-400">
-                {orders.length} {orders.length === 1 ? "order" : "orders"}
-              </p>
-            </div>
-
-            {orders.map((order) => {
-              const status = formatStatus(order.status);
-              const isCancelled = status === "CANCELLED";
-              const isDelivered = status === "DELIVERED";
-
-              return (
-                <article
-                  key={order.id}
-                  className="overflow-hidden rounded-2xl border border-amber-400/15 bg-neutral-950 shadow-xl shadow-black/20"
-                >
-                  {/* Order top section */}
-                  <div className="flex flex-col gap-5 border-b border-white/5 p-5 sm:flex-row sm:items-start sm:justify-between md:p-7">
-                    <div>
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-amber-400/20 bg-amber-400/5">
-                          <Package className="text-amber-400" size={21} />
-                        </div>
-
-                        <div>
-                          <h2 className="text-lg font-semibold text-white">
-                            Order #{order.id}
-                          </h2>
-
-                          <p className="mt-1 text-xs text-gray-500">
-                            Ordered on {formatDate(order.orderDate)}
-                          </p>
-                        </div>
-                      </div>
-
-                      {isDelivered && order.deliveredAt && (
-                        <p className="mt-4 text-sm text-emerald-400">
-                          Delivered on {formatDate(order.deliveredAt)}
-                        </p>
-                      )}
-
-                      {isCancelled && order.cancelledAt && (
-                        <p className="mt-4 text-sm text-red-400">
-                          Cancelled on {formatDate(order.cancelledAt)}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="sm:text-right">
-                      <p className="text-xs uppercase tracking-widest text-gray-500">
-                        Order Total
-                      </p>
-
-                      <p className="mt-2 text-2xl font-semibold text-amber-300">
-                        ₹{formatPrice(order.totalAmount)}
-                      </p>
-
-                      <span
-                        className={`mt-3 inline-flex rounded-full border px-4 py-1.5 text-xs font-semibold ${
-                          isCancelled
-                            ? "border-red-500/30 bg-red-500/10 text-red-400"
-                            : isDelivered
-                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                            : "border-amber-400/25 bg-amber-400/10 text-amber-300"
-                        }`}
-                      >
-                        {status}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Reusable order timeline */}
-                  <div className="p-4 md:p-6">
-                    <OrderTimeline status={status} />
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </main>
-    </div>
-  );
+    refresh();
+    const timer = window.setInterval(() => { if (!document.hidden) refresh(); }, 15000);
+    const visible = () => { if (!document.hidden) refresh(); };
+    document.addEventListener("visibilitychange", visible);
+    return () => { cancelled = true; clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
+  }, [navigate, page, revision]);
+  const changePage = (next) => { setLoading(true); setPage(next); };
+  return <div className="tracking-page storefront">
+    <Navbar />
+    {reviewProduct && <ProductReviews product={reviewProduct} onClose={() => setReviewProduct(null)} />}
+    <main className="tracking-container">
+      <div className="tracking-page-heading"><div><p className="store-eyebrow">Your account</p><h1 className="tracking-heading">My orders</h1>
+        <p className="tracking-muted">Follow your jewellery from confirmation to delivery.</p></div>
+        <Link to="/products" className="store-secondary">Continue shopping</Link></div>
+      {location.state?.paymentConfirmed && <p role="status" className="tracking-alert">Payment confirmed{location.state.orderId ? ` for order #${location.state.orderId}` : ""}.</p>}
+      {!loading && <p className="tracking-refresh" role="status"><span />{notice} · Refreshes every 15 seconds</p>}
+      {loading && <p className="tracking-muted">Loading your orders…</p>}
+      {error && <div role="alert" className="tracking-card"><p>{error}</p><button className="store-secondary" onClick={() => { setLoading(true); setRevision((v) => v + 1); }}>Retry</button></div>}
+      {!loading && !error && orders.length === 0 && <div className="tracking-card"><Package size={28} /><h2 className="text-xl my-3">No orders yet</h2><p className="tracking-muted">Your orders will appear here after checkout.</p><Link to="/products" className="store-primary mt-5">Explore collection</Link></div>}
+      {!loading && !error && orders.map((order) => <TrackingCard key={order.id} order={order} onReview={setReviewProduct} />)}
+      {!loading && pages > 1 && <div className="tracking-pagination"><button disabled={!page} onClick={() => changePage(page - 1)}>Previous</button><span>Page {page + 1} of {pages}</span><button disabled={page + 1 >= pages} onClick={() => changePage(page + 1)}>Next</button></div>}
+    </main>
+  </div>;
 }

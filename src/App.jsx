@@ -1,134 +1,111 @@
-
 import { BrowserRouter, Routes, Route } from "react-router-dom";
-import { AuthProvider } from "./context/AuthContext";
 
-// ================= USER PAGES =================
 import Home from "./pages/Home";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Products from "./pages/Products";
-import ProductDetails from "./pages/ProductDetails";
 import Cart from "./pages/Cart";
 import Checkout from "./pages/Checkout";
 import Orders from "./pages/Orders";
-import MyOrders from "./pages/MyOrders";
-import Profile from "./pages/Profile";
-import PaymentSuccess from "./pages/PaymentSuccess";
 
-// ================= ADMIN PAGES =================
-import Admin from "./pages/admin/Admin";
-import AdminOrders from "./pages/admin/AdminOrders";
+import AdminDashboard from "./pages/admin/AdminDashboard";
 import AddProduct from "./pages/admin/AddProduct";
 import ViewProducts from "./pages/admin/ViewProducts";
+import ViewOrders from "./pages/admin/ViewOrders";
+import DomesticGoldRate from "./pages/admin/DomesticGoldRate";
 
-// ================= ROUTE GUARDS =================
 import ProtectedRoute from "./components/ProtectedRoute";
-import AdminRoute from "./pages/admin/AdminRoute";
+import StoreAssistant from "./components/StoreAssistant";
+
+
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Routes>
+    <BrowserRouter>
 
-          {/* ================= PUBLIC ROUTES ================= */}
-          <Route path="/" element={<Home />} />
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
-          <Route path="/products" element={<Products />} />
-          <Route path="/product/:id" element={<ProductDetails />} />
+      {/* ✅ ADD THIS LINE (IMPORTANT) */}
+      
 
-          {/* ================= PROTECTED USER ROUTES ================= */}
-          <Route
-            path="/cart"
-            element={
-              <ProtectedRoute>
-                <Cart />
-              </ProtectedRoute>
-            }
-          />
+      <Routes>
 
-          <Route
-            path="/checkout"
-            element={
-              <ProtectedRoute>
-                <Checkout />
-              </ProtectedRoute>
-            }
-          />
+        {/* PUBLIC ROUTES */}
+        <Route path="/" element={<Home />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
 
-          <Route
-            path="/orders"
-            element={
-              <ProtectedRoute>
-                <Orders />
-              </ProtectedRoute>
-            }
-          />
+        {/* USER ROUTES */}
+        <Route
+          path="/products"
+          element={<Products />}
+        />
 
-          <Route
-            path="/my-orders"
-            element={
-              <ProtectedRoute>
-                <MyOrders />
-              </ProtectedRoute>
-            }
-          />
+        <Route
+          path="/cart"
+          element={
+            <ProtectedRoute>
+              <Cart />
+            </ProtectedRoute>
+          }
+        />
 
-          <Route
-            path="/profile"
-            element={
-              <ProtectedRoute>
-                <Profile />
-              </ProtectedRoute>
-            }
-          />
+        <Route
+          path="/checkout"
+          element={
+            <ProtectedRoute>
+              <Checkout />
+            </ProtectedRoute>
+          }
+        />
 
-          {/* ================= ADMIN ROUTES ================= */}
-          <Route
-            path="/admin"
-            element={
-              <AdminRoute>
-                <Admin />
-              </AdminRoute>
-            }
-          />
+        <Route
+          path="/orders"
+          element={
+            <ProtectedRoute>
+              <Orders />
+            </ProtectedRoute>
+          }
+        />
 
-          <Route
-            path="/admin/products"
-            element={
-              <AdminRoute>
-                <ViewProducts />
-              </AdminRoute>
-            }
-          />
+        {/* ADMIN ROUTES */}
+        <Route path="/admin/gold-rate" element={<ProtectedRoute><DomesticGoldRate /></ProtectedRoute>} />
+        <Route
+          path="/admin"
+          element={
+            <ProtectedRoute>
+              <AdminDashboard />
+            </ProtectedRoute>
+          }
+        />
 
-          <Route
-            path="/admin/add-product"
-            element={
-              <AdminRoute>
-                <AddProduct />
-              </AdminRoute>
-            }
-          />
+        <Route
+          path="/admin/add-product"
+          element={
+            <ProtectedRoute>
+              <AddProduct />
+            </ProtectedRoute>
+          }
+        />
 
-          <Route
-            path="/admin/orders"
-            element={
-              <AdminRoute>
-                <AdminOrders />
-              </AdminRoute>
-            }
-          />
+        <Route
+          path="/admin/products"
+          element={
+            <ProtectedRoute>
+              <ViewProducts />
+            </ProtectedRoute>
+          }
+        />
 
-          {/* ================= PAYMENT ROUTE ================= */}
-          <Route
-            path="/payment-success"
-            element={<PaymentSuccess />}
-          />
+        <Route
+          path="/admin/orders"
+          element={
+            <ProtectedRoute>
+              <ViewOrders />
+            </ProtectedRoute>
+          }
+        />
 
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+      </Routes>
+      <StoreAssistant />
+    </BrowserRouter>
   );
 }
