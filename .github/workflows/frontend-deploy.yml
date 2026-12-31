@@ -10,12 +10,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: luxora-frontend-production
+  cancel-in-progress: false
+
 env:
   IMAGE_NAME: jwellary-frontend-web
+  CONTAINER_NAME: luxora-frontend
+  DOCKER_NETWORK: jewellery-shared-network
 
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout Frontend Code
@@ -23,8 +30,11 @@ jobs:
 
       - name: Verify Frontend Files
         run: |
+          set -eu
           test -f Dockerfile
           test -f package.json
+          test -f package-lock.json
+          test -f nginx.conf
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -35,57 +45,185 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build Frontend Docker Image
+      - name: Build and Push Versioned Image
+        id: build
+        env:
+          API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
+          set -eu
+
+          if [ -z "$DOCKERHUB_USERNAME" ]; then
+            echo "::error::DOCKERHUB_USERNAME is missing."
+            exit 1
+          fi
+
+          if [ -z "$API_BASE_URL" ]; then
+            echo "::error::VITE_API_BASE_URL is missing."
+            exit 1
+          fi
+
+          # Accept either an HTTPS API URL or the same-origin
+          # /api base path, provided the frontend code supports it.
+          case "$API_BASE_URL" in
+            https://*) ;;
+            /api|/api/) ;;
+            *)
+              echo "::error::Use an HTTPS API URL or /api after verifying frontend API path construction."
+              exit 1
+              ;;
+          esac
+
+          IMAGE="$DOCKERHUB_USERNAME/$IMAGE_NAME"
+          VERSION="sha-${GITHUB_SHA}"
+
           docker build \
             --pull \
-            --build-arg VITE_API_BASE_URL="${{ vars.VITE_API_BASE_URL }}" \
-            -t ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest .
+            --build-arg "VITE_API_BASE_URL=$API_BASE_URL" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "$IMAGE:$VERSION" \
+            .
 
-      - name: Push Frontend Docker Image
-        run: |
-          docker push \
-            ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}:latest
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          docker push "$IMAGE:$VERSION"
 
       - name: Deploy Frontend to EC2
         uses: appleboy/ssh-action@v1
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          IMAGE_VERSION: ${{ steps.build.outputs.version }}
+          EXPECTED_NETWORK: ${{ env.DOCKER_NETWORK }}
+          EXPECTED_CONTAINER: ${{ env.CONTAINER_NAME }}
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
-          envs: DOCKERHUB_USERNAME
+          envs: DOCKERHUB_USERNAME,IMAGE_VERSION,EXPECTED_NETWORK,EXPECTED_CONTAINER
+          command_timeout: 5m
           script: |
             set -eu
 
-            IMAGE="$DOCKERHUB_USERNAME/jwellary-frontend-web:latest"
+            IMAGE="$DOCKERHUB_USERNAME/jwellary-frontend-web"
+            NEW_IMAGE="$IMAGE:$IMAGE_VERSION"
+            CONTAINER="$EXPECTED_CONTAINER"
+            NETWORK="$EXPECTED_NETWORK"
+            BACKUP_CONTAINER="luxora-frontend-rollback"
+            BACKUP_SAVED="false"
 
-            echo "Pulling latest frontend image..."
-            docker pull "$IMAGE"
+            rollback() {
+              echo "Deployment validation failed; rolling back."
 
-            echo "Checking port 80..."
-            if docker ps --format '{{.Names}}' | grep -qx 'luxora-frontend'; then
-              docker stop luxora-frontend
-              docker rm luxora-frontend
+              if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+                docker rm -f "$CONTAINER" || true
+              fi
+
+              if [ "$BACKUP_SAVED" = "true" ] &&
+                 docker container inspect "$BACKUP_CONTAINER" >/dev/null 2>&1; then
+                docker rename "$BACKUP_CONTAINER" "$CONTAINER"
+                docker start "$CONTAINER"
+                echo "Previous frontend container restored."
+              else
+                echo "No saved previous container to restore."
+              fi
+            }
+
+            echo "Checking Docker network..."
+            docker network inspect "$NETWORK" >/dev/null
+
+            echo "Pulling versioned image..."
+            docker pull "$NEW_IMAGE"
+
+            echo "Validating Nginx configuration..."
+            docker run --rm --entrypoint nginx "$NEW_IMAGE" -t
+
+            OLD_RUNNING="false"
+
+            if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+              OLD_RUNNING="$(docker inspect -f '{{.State.Running}}' "$CONTAINER")"
             fi
 
-            echo "Starting frontend..."
-            docker run -d \
-              --name luxora-frontend \
-              --restart unless-stopped \
-              -p 80:80 \
-              "$IMAGE"
-
-            sleep 5
-
-            if [ "$(docker inspect -f '{{.State.Running}}' luxora-frontend)" != "true" ]; then
-              docker logs --tail 100 luxora-frontend || true
+            if docker container inspect "$BACKUP_CONTAINER" >/dev/null 2>&1; then
+              echo "ERROR: Rollback container already exists."
+              echo "Manual inspection is required before deploying again."
               exit 1
             fi
 
-            echo "Frontend container is running:"
-            docker ps --filter name=luxora-frontend
+            if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
+              if [ "$OLD_RUNNING" != "true" ]; then
+                echo "ERROR: Existing frontend is stopped."
+                echo "Refusing to replace it automatically."
+                exit 1
+              fi
 
-            echo "Recent frontend logs:"
-            docker logs --tail 30 luxora-frontend
+              echo "Saving existing frontend..."
+              docker stop "$CONTAINER"
+
+              if ! docker rename "$CONTAINER" "$BACKUP_CONTAINER"; then
+                docker start "$CONTAINER" || true
+                echo "ERROR: Could not preserve existing frontend."
+                exit 1
+              fi
+
+              BACKUP_SAVED="true"
+            fi
+
+            echo "Starting new frontend..."
+            if ! docker run -d \
+              --name "$CONTAINER" \
+              --restart unless-stopped \
+              --network "$NETWORK" \
+              -p 80:80 \
+              "$NEW_IMAGE"; then
+              rollback
+              exit 1
+            fi
+
+            echo "Checking frontend HTTP response..."
+            HEALTHY="false"
+
+            for attempt in $(seq 1 12); do
+              if docker exec "$CONTAINER" \
+                wget -q -O /dev/null http://127.0.0.1/; then
+                HEALTHY="true"
+                break
+              fi
+
+              sleep 5
+            done
+
+            if [ "$HEALTHY" != "true" ]; then
+              docker logs --tail 100 "$CONTAINER" || true
+              rollback
+              exit 1
+            fi
+
+            echo "Frontend HTTP smoke check passed."
+
+            # Preserve the old container if cleanup fails.
+            if [ "$BACKUP_SAVED" = "true" ]; then
+              if docker rm "$BACKUP_CONTAINER"; then
+                BACKUP_SAVED="false"
+              else
+                echo "WARNING: Deployment succeeded, but backup cleanup failed."
+                echo "Inspect the old container manually."
+              fi
+            fi
+
+            echo "Deployed image: $NEW_IMAGE"
+            docker ps --filter "name=$CONTAINER"
+            docker logs --tail 30 "$CONTAINER"
+
+      - name: Promote Deployed Image to Latest
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -eu
+
+          # Promote latest only after the EC2 deployment step succeeds.
+          docker pull "$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
